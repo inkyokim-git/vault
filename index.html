@@ -157,30 +157,30 @@
             <option value="카드/신분증">💳 카드 / 신분증</option>
             <option value="기타">🔑 기타 계정</option>
           </select>
-          <input id="itemTitle" type="text" placeholder="제목 (예: 여권 / 보안카드)"
+          <input id="itemTitle" type="text" placeholder="제목 (예: 신분증 앞·뒷면)"
             class="px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white focus:outline-none focus:border-blue-500" />
         </div>
 
         <textarea id="itemSecret" rows="2" placeholder="계좌번호, 비밀번호, 보안 메모 내용 입력 (이미지 단독 저장도 가능)"
           class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white focus:outline-none focus:border-blue-500"></textarea>
 
-        <!-- 이미지 첨부 영역 -->
+        <!-- 다중 이미지 첨부 영역 -->
         <div class="space-y-2">
-          <input id="itemImageInput" type="file" accept="image/*" class="hidden" onchange="handleNewImageSelect(event)" />
+          <input id="itemImageInput" type="file" accept="image/*" multiple class="hidden" onchange="handleNewImagesSelect(event)" />
           <div class="flex items-center justify-between">
             <button type="button" onclick="triggerImagePicker('itemImageInput')"
               class="text-xs bg-slate-800 hover:bg-slate-700 text-blue-300 px-3 py-1.5 rounded-lg border border-slate-700 transition flex items-center gap-1.5">
-              <span>📷 이미지 첨부 (자동 압축·암호화)</span>
+              <span>📷 이미지 첨부 (여러 장 가능 · 자동 압축)</span>
             </button>
             <span id="newImageSizeBadge" class="hidden text-[11px] text-slate-400"></span>
           </div>
 
-          <!-- 첨부 이미지 미리보기 -->
-          <div id="newImagePreviewBox" class="hidden relative bg-slate-950 p-2 rounded-xl border border-slate-800">
-            <img id="newImagePreview" src="" alt="미리보기" class="max-h-40 mx-auto rounded-lg object-contain" />
-            <button type="button" onclick="clearNewImage()"
-              class="mt-2 w-full py-1 bg-slate-800 hover:bg-red-900/60 text-xs text-red-300 rounded-lg">
-              ✕ 첨부 이미지 제거
+          <!-- 첨부 이미지 다중 미리보기 그리드 -->
+          <div id="newImagePreviewBox" class="hidden bg-slate-950 p-2.5 rounded-xl border border-slate-800 space-y-2">
+            <div id="newImagePreviewGrid" class="grid grid-cols-2 gap-2"></div>
+            <button type="button" onclick="clearNewImages()"
+              class="w-full py-1 bg-slate-800 hover:bg-red-900/60 text-xs text-red-300 rounded-lg">
+              ✕ 첨부 이미지 전체 제거
             </button>
           </div>
         </div>
@@ -214,8 +214,15 @@
 
     const revealedIds = new Set();
     let editingId = null;
-    let pendingNewImageDataUrl = null;
-    let pendingEditImageDataUrl = null;
+    let pendingNewImages = [];
+    let pendingEditImages = [];
+
+    // 기존 1장(imageData) 및 다중(images) 형식 모두 배열로 정규화
+    function getItemImages(item) {
+      if (Array.isArray(item.images)) return item.images;
+      if (item.imageData) return [item.imageData];
+      return [];
+    }
 
     function getRedirectUri() {
       let path = window.location.pathname;
@@ -404,45 +411,76 @@
       setTimeout(() => { ignoreBlurLock = false; }, 15000);
     }
 
-    async function handleNewImageSelect(event) {
+    async function handleNewImagesSelect(event) {
       ignoreBlurLock = false;
-      const file = event.target.files[0];
-      if (!file) return;
+      const files = Array.from(event.target.files || []);
+      if (files.length === 0) return;
 
       try {
-        showStatus("이미지를 암호화용으로 최적화하는 중...", "info");
-        const dataUrl = await compressImageToDataUrl(file);
-        pendingNewImageDataUrl = dataUrl;
-
-        const approxKb = Math.round((dataUrl.length * 3) / 4 / 1024);
-        document.getElementById("newImagePreview").src = dataUrl;
-        document.getElementById("newImagePreviewBox").classList.remove("hidden");
-        const badge = document.getElementById("newImageSizeBadge");
-        badge.textContent = `압축 완료 (${approxKb} KB)`;
-        badge.classList.remove("hidden");
+        showStatus(`${files.length}장의 이미지를 암호화용으로 최적화하는 중...`, "info");
+        for (const file of files) {
+          const dataUrl = await compressImageToDataUrl(file);
+          pendingNewImages.push(dataUrl);
+        }
+        renderNewImagePreviews();
         hideStatus();
       } catch (err) {
         showStatus("이미지 처리 오류: " + err.message, "error");
       }
     }
 
-    function clearNewImage() {
-      pendingNewImageDataUrl = null;
-      document.getElementById("itemImageInput").value = "";
-      document.getElementById("newImagePreview").src = "";
-      document.getElementById("newImagePreviewBox").classList.add("hidden");
-      document.getElementById("newImageSizeBadge").classList.add("hidden");
+    function renderNewImagePreviews() {
+      const box = document.getElementById("newImagePreviewBox");
+      const grid = document.getElementById("newImagePreviewGrid");
+      const badge = document.getElementById("newImageSizeBadge");
+
+      if (pendingNewImages.length === 0) {
+        box.classList.add("hidden");
+        badge.classList.add("hidden");
+        grid.innerHTML = "";
+        return;
+      }
+
+      const totalKb = pendingNewImages.reduce((sum, url) => sum + Math.round((url.length * 3) / 4 / 1024), 0);
+      badge.textContent = `${pendingNewImages.length}장 (${totalKb} KB)`;
+      badge.classList.remove("hidden");
+
+      grid.innerHTML = pendingNewImages.map((src, idx) => `
+        <div class="relative bg-slate-900 rounded-lg border border-slate-800 p-1">
+          <img src="${src}" alt="미리보기 ${idx + 1}" class="w-full h-28 object-contain rounded" />
+          <button type="button" onclick="removeNewImageAt(${idx})"
+            class="absolute top-1.5 right-1.5 bg-slate-950/80 hover:bg-red-700 text-white text-[10px] w-5 h-5 rounded-full flex items-center justify-center border border-slate-700">
+            ✕
+          </button>
+        </div>
+      `).join("");
+
+      box.classList.remove("hidden");
     }
 
-    async function handleEditImageSelect(event, id) {
+    function removeNewImageAt(idx) {
+      pendingNewImages.splice(idx, 1);
+      renderNewImagePreviews();
+    }
+
+    function clearNewImages() {
+      pendingNewImages = [];
+      const input = document.getElementById("itemImageInput");
+      if (input) input.value = "";
+      renderNewImagePreviews();
+    }
+
+    async function handleEditImagesSelect(event, id) {
       ignoreBlurLock = false;
-      const file = event.target.files[0];
-      if (!file) return;
+      const files = Array.from(event.target.files || []);
+      if (files.length === 0) return;
 
       try {
-        showStatus("새 이미지를 최적화하는 중...", "info");
-        const dataUrl = await compressImageToDataUrl(file);
-        pendingEditImageDataUrl = dataUrl;
+        showStatus(`${files.length}장의 이미지를 최적화하여 추가하는 중...`, "info");
+        for (const file of files) {
+          const dataUrl = await compressImageToDataUrl(file);
+          pendingEditImages.push(dataUrl);
+        }
         renderItems();
         hideStatus();
       } catch (err) {
@@ -450,8 +488,8 @@
       }
     }
 
-    function removeEditImage() {
-      pendingEditImageDataUrl = null;
+    function removeEditImageAt(idx) {
+      pendingEditImages.splice(idx, 1);
       renderItems();
     }
 
@@ -722,26 +760,31 @@
         showStatus("제목을 입력해 주세요.", "error");
         return;
       }
-      if (!secret && !pendingNewImageDataUrl) {
+      if (!secret && pendingNewImages.length === 0) {
         showStatus("텍스트 내용 또는 이미지를 하나 이상 입력해 주세요.", "error");
         return;
       }
 
-      vaultData.unshift({
-        id: Date.now(),
-        category,
-        title,
-        secret,
-        imageData: pendingNewImageDataUrl || null,
-        updatedAt: new Date().toLocaleDateString()
-      });
+      try {
+        vaultData.unshift({
+          id: Date.now(),
+          category,
+          title,
+          secret,
+          images: [...pendingNewImages],
+          updatedAt: new Date().toLocaleDateString()
+        });
 
-      document.getElementById("itemTitle").value = "";
-      document.getElementById("itemSecret").value = "";
-      clearNewImage();
-      hideStatus();
-      renderItems();
-      await syncVaultToDrive();
+        document.getElementById("itemTitle").value = "";
+        document.getElementById("itemSecret").value = "";
+        clearNewImages();
+        hideStatus();
+        renderItems();
+        await syncVaultToDrive();
+      } catch (err) {
+        console.error(err);
+        showStatus("저장 중 오류 발생: " + err.message, "error");
+      }
     }
 
     function toggleReveal(id) {
@@ -753,13 +796,13 @@
     function startEdit(id) {
       editingId = id;
       const target = vaultData.find(item => item.id === id);
-      pendingEditImageDataUrl = target ? (target.imageData || null) : null;
+      pendingEditImages = target ? [...getItemImages(target)] : [];
       renderItems();
     }
 
     function cancelEdit() {
       editingId = null;
-      pendingEditImageDataUrl = null;
+      pendingEditImages = [];
       renderItems();
     }
 
@@ -772,26 +815,32 @@
         showStatus("수정할 제목을 입력해 주세요.", "error");
         return;
       }
-      if (!newSecret && !pendingEditImageDataUrl) {
+      if (!newSecret && pendingEditImages.length === 0) {
         showStatus("텍스트 내용 또는 이미지가 하나 이상 있어야 합니다.", "error");
         return;
       }
 
-      const target = vaultData.find(item => item.id === id);
-      if (target) {
-        target.category = newCategory;
-        target.title = newTitle;
-        target.secret = newSecret;
-        target.imageData = pendingEditImageDataUrl || null;
-        target.updatedAt = new Date().toLocaleDateString();
-      }
+      try {
+        const target = vaultData.find(item => item.id === id);
+        if (target) {
+          target.category = newCategory;
+          target.title = newTitle;
+          target.secret = newSecret;
+          target.images = [...pendingEditImages];
+          delete target.imageData; // 구버전 단일 필드 정리
+          target.updatedAt = new Date().toLocaleDateString();
+        }
 
-      editingId = null;
-      pendingEditImageDataUrl = null;
-      hideStatus();
-      renderItems();
-      await syncVaultToDrive();
-      showStatus("항목이 수정되어 암호화 저장되었습니다.", "success");
+        editingId = null;
+        pendingEditImages = [];
+        hideStatus();
+        renderItems();
+        await syncVaultToDrive();
+        showStatus("항목이 수정되어 암호화 저장되었습니다.", "success");
+      } catch (err) {
+        console.error(err);
+        showStatus("수정 저장 중 오류 발생: " + err.message, "error");
+      }
     }
 
     async function deleteItem(id) {
@@ -800,7 +849,7 @@
       revealedIds.delete(id);
       if (editingId === id) {
         editingId = null;
-        pendingEditImageDataUrl = null;
+        pendingEditImages = [];
       }
       renderItems();
       await syncVaultToDrive();
@@ -842,28 +891,21 @@
             `<option value="${c}" ${item.category === c ? "selected" : ""}>${catLabels[c]}</option>`
           ).join("");
 
-          const editImgSection = pendingEditImageDataUrl
+          const editThumbsHtml = pendingEditImages.length > 0
             ? `
-              <div class="bg-slate-950 p-2 rounded-lg border border-slate-800 space-y-2">
-                <img src="${pendingEditImageDataUrl}" alt="첨부 이미지" class="max-h-40 mx-auto rounded object-contain" />
-                <div class="flex gap-2">
-                  <button type="button" onclick="triggerImagePicker('editImgInput-${item.id}')"
-                    class="flex-1 py-1 bg-slate-800 hover:bg-slate-700 text-xs text-blue-300 rounded">
-                    📷 이미지 교체
-                  </button>
-                  <button type="button" onclick="removeEditImage()"
-                    class="flex-1 py-1 bg-slate-800 hover:bg-red-900/60 text-xs text-red-300 rounded">
-                    ✕ 이미지 삭제
-                  </button>
-                </div>
+              <div class="grid grid-cols-2 gap-2">
+                ${pendingEditImages.map((src, idx) => `
+                  <div class="relative bg-slate-900 rounded-lg border border-slate-800 p-1">
+                    <img src="${src}" alt="첨부 이미지 ${idx + 1}" class="w-full h-28 object-contain rounded" />
+                    <button type="button" onclick="removeEditImageAt(${idx})"
+                      class="absolute top-1.5 right-1.5 bg-slate-950/80 hover:bg-red-700 text-white text-[10px] w-5 h-5 rounded-full flex items-center justify-center border border-slate-700">
+                      ✕
+                    </button>
+                  </div>
+                `).join("")}
               </div>
             `
-            : `
-              <button type="button" onclick="triggerImagePicker('editImgInput-${item.id}')"
-                class="w-full py-1.5 bg-slate-800 hover:bg-slate-700 text-xs text-blue-300 rounded-lg border border-slate-700">
-                📷 이미지 추가 첨부
-              </button>
-            `;
+            : "";
 
           return `
             <div class="bg-slate-900 p-4 rounded-xl border border-blue-500/70 space-y-3 shadow-lg">
@@ -880,8 +922,16 @@
               </div>
               <textarea id="editSecret-${item.id}" rows="3" placeholder="텍스트 메모 (선택)"
                 class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white focus:outline-none focus:border-blue-500">${escapeHtml(item.secret || "")}</textarea>
-              <input id="editImgInput-${item.id}" type="file" accept="image/*" class="hidden" onchange="handleEditImageSelect(event, ${item.id})" />
-              ${editImgSection}
+              <input id="editImgInput-${item.id}" type="file" accept="image/*" multiple class="hidden" onchange="handleEditImagesSelect(event, ${item.id})" />
+              
+              <div class="bg-slate-950 p-2.5 rounded-lg border border-slate-800 space-y-2">
+                ${editThumbsHtml}
+                <button type="button" onclick="triggerImagePicker('editImgInput-${item.id}')"
+                  class="w-full py-1.5 bg-slate-800 hover:bg-slate-700 text-xs text-blue-300 rounded-lg border border-slate-700">
+                  📷 이미지 추가 첨부 (${pendingEditImages.length}장 첨부됨 · 자동 압축)
+                </button>
+              </div>
+
               <div class="flex justify-end gap-2">
                 <button onclick="cancelEdit()" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-300">
                   취소
@@ -895,17 +945,24 @@
         }
 
         const isRevealed = revealedIds.has(item.id);
-        const hasImage = Boolean(item.imageData);
+        const itemImages = getItemImages(item);
+        const hasImages = itemImages.length > 0;
         const hasText = Boolean(item.secret);
 
         const displayContent = isRevealed
           ? `
-            <div class="space-y-2 w-full">
+            <div class="space-y-2.5 w-full">
               ${hasText ? `<pre class="text-xs text-slate-200 whitespace-pre-wrap font-mono overflow-x-auto select-all">${escapeHtml(item.secret)}</pre>` : ""}
-              ${hasImage ? `<img src="${item.imageData}" alt="보안 이미지" class="max-h-64 rounded-lg border border-slate-800 object-contain" />` : ""}
+              ${hasImages ? `
+                <div class="space-y-2">
+                  ${itemImages.map((src, idx) => `
+                    <img src="${src}" alt="보안 이미지 ${idx + 1}" class="max-h-64 rounded-lg border border-slate-800 object-contain" />
+                  `).join("")}
+                </div>
+              ` : ""}
             </div>
           `
-          : `<span class="text-xs text-slate-500 tracking-widest font-mono">•••••••••••• ${hasImage ? "(🖼️ 이미지 포함)" : ""}</span>`;
+          : `<span class="text-xs text-slate-500 tracking-widest font-mono">•••••••••••• ${hasImages ? `(🖼️ 사진 ${itemImages.length}장)` : ""}</span>`;
 
         return `
           <div class="bg-slate-900 p-4 rounded-xl border border-slate-800 space-y-2.5">
@@ -913,7 +970,7 @@
               <div>
                 <div class="flex items-center gap-2">
                   <span class="text-[10px] px-2 py-0.5 rounded bg-slate-800 text-blue-300">${escapeHtml(item.category)}</span>
-                  ${hasImage ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-purple-950/80 text-purple-300 border border-purple-800/60">🖼️ 사진</span>` : ""}
+                  ${hasImages ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-purple-950/80 text-purple-300 border border-purple-800/60">🖼️ 사진 ${itemImages.length}장</span>` : ""}
                   <span class="text-[10px] text-slate-500">${item.updatedAt || ""}</span>
                 </div>
                 <h4 class="font-semibold text-sm text-white mt-1.5">${escapeHtml(item.title)}</h4>
@@ -955,13 +1012,13 @@
       isOfflineMode = false;
       revealedIds.clear();
       editingId = null;
-      pendingNewImageDataUrl = null;
-      pendingEditImageDataUrl = null;
+      pendingNewImages = [];
+      pendingEditImages = [];
       sessionStorage.removeItem(TEMP_PW_KEY);
 
       document.getElementById("changePwPanel").classList.add("hidden");
       resetChangePwFields();
-      clearNewImage();
+      clearNewImages();
 
       const pwInput = document.getElementById("masterPasswordInput");
       pwInput.value = "";

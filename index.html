@@ -1,0 +1,596 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="My Vault" />
+  <title>My Secure Vault</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen font-sans select-none">
+
+  <div class="max-w-md mx-auto p-5 pb-24">
+    <!-- 헤더 -->
+    <header class="flex items-center justify-between py-4 border-b border-slate-800 mb-6">
+      <div class="flex items-center gap-2">
+        <span class="text-2xl">🔐</span>
+        <h1 class="text-xl font-bold tracking-tight text-white">My Secure Vault</h1>
+      </div>
+      <button id="lockBtn" onclick="lockVault()" class="hidden text-xs bg-slate-800 hover:bg-slate-700 text-slate-300 px-3 py-1.5 rounded-lg border border-slate-700">
+        잠그기
+      </button>
+    </header>
+
+    <!-- 상태 알림 배너 -->
+    <div id="statusBox" class="hidden mb-4 p-3 rounded-xl text-xs"></div>
+
+    <!-- 숨겨진 파일 입력창 (로컬 복원용) -->
+    <input id="restoreFileInput" type="file" accept=".enc,.txt" class="hidden" onchange="handleRestoreFile(event)" />
+
+    <!-- 1. 잠금 해제 화면 -->
+    <section id="authSection" class="space-y-5 mt-8">
+      <div class="bg-slate-900 p-6 rounded-2xl border border-slate-800 shadow-xl space-y-4">
+        <h2 class="text-lg font-semibold text-white">금고 잠금 해제</h2>
+        <p class="text-xs text-slate-400 leading-relaxed">
+          데이터는 브라우저에서 AES-256으로 암호화된 후 본인의 Google Drive 숨김 폴더 또는 로컬 백업 파일로만 관리됩니다.
+        </p>
+
+        <div>
+          <label class="block text-xs text-slate-400 mb-1.5">마스터 비밀번호</label>
+          <input id="masterPasswordInput" type="password" placeholder="마스터 비밀번호 입력 (최초 사용 시 새 비밀번호 지정)"
+            onkeydown="if(event.key==='Enter') startGoogleSync()"
+            class="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-700 text-white focus:outline-none focus:border-blue-500 text-sm" />
+        </div>
+
+        <button id="googleSignInBtn" onclick="startGoogleSync()"
+          class="w-full py-3.5 px-4 bg-blue-600 hover:bg-blue-500 active:bg-blue-700 text-white font-semibold rounded-xl shadow-lg transition flex items-center justify-center gap-2">
+          <span>Google 계정 연결 및 금고 열기</span>
+        </button>
+
+        <div class="pt-2 border-t border-slate-800/80">
+          <button onclick="triggerLocalOpen()"
+            class="w-full py-2.5 px-4 bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-medium rounded-xl border border-slate-700 transition">
+            📂 오프라인 로컬 백업 파일(.enc)로 열기
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. 금고 메인 화면 -->
+    <section id="vaultSection" class="hidden space-y-5">
+      <!-- 로컬 백업 / 복원 툴바 -->
+      <div class="bg-slate-900/70 p-3 rounded-xl border border-slate-800 flex items-center justify-between gap-2">
+        <span id="syncIndicator" class="text-xs text-emerald-400 truncate">● 동기화됨</span>
+        <div class="flex items-center gap-1.5 shrink-0">
+          <button onclick="downloadLocalBackup()"
+            class="text-xs bg-slate-800 hover:bg-slate-700 text-slate-200 px-2.5 py-1.5 rounded-lg border border-slate-700 transition">
+            💾 백업 저장
+          </button>
+          <button onclick="triggerRestoreInVault()"
+            class="text-xs bg-slate-800 hover:bg-slate-700 text-slate-200 px-2.5 py-1.5 rounded-lg border border-slate-700 transition">
+            📂 파일 복원
+          </button>
+        </div>
+      </div>
+
+      <!-- 새 항목 추가 폼 -->
+      <div class="bg-slate-900 p-4 rounded-2xl border border-slate-800 space-y-3">
+        <h3 class="text-sm font-semibold text-slate-200">+ 새 보안 항목 추가</h3>
+
+        <div class="grid grid-cols-2 gap-2">
+          <select id="itemCategory" class="px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white">
+            <option value="계좌/금융">🏦 계좌 / 금융</option>
+            <option value="보안메모">📝 보안 메모</option>
+            <option value="카드/신분증">💳 카드 / 신분증</option>
+            <option value="기타">🔑 기타 계정</option>
+          </select>
+          <input id="itemTitle" type="text" placeholder="제목 (예: Chase 계좌)"
+            class="px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white focus:outline-none focus:border-blue-500" />
+        </div>
+
+        <textarea id="itemSecret" rows="2" placeholder="계좌번호, 비밀번호, 보안 메모 내용 입력"
+          class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white focus:outline-none focus:border-blue-500"></textarea>
+
+        <button onclick="addItem()"
+          class="w-full py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold rounded-lg transition">
+          암호화하여 저장
+        </button>
+      </div>
+
+      <!-- 검색창 -->
+      <input id="searchInput" type="text" oninput="renderItems()" placeholder="🔍 저장된 항목 검색..."
+        class="w-full px-4 py-2.5 rounded-xl bg-slate-900 border border-slate-800 text-sm text-white focus:outline-none focus:border-blue-500" />
+
+      <!-- 항목 리스트 -->
+      <div id="itemsList" class="space-y-3"></div>
+    </section>
+  </div>
+
+  <script>
+    const CLIENT_ID = "92845311288-l0ums4i255odhpn07406mj4g0bp2felt.apps.googleusercontent.com";
+    const SCOPES = "https://www.googleapis.com/auth/drive.appdata";
+    const VAULT_FILE_NAME = "vault.enc";
+
+    let tokenClient = null;
+    let accessToken = null;
+    let currentMasterPassword = null;
+    let vaultData = [];
+    let isOfflineMode = false;
+    let ignoreBlurLock = false; // 파일 탐색기 열 때 자동 잠금 방지 플래그
+
+    const revealedIds = new Set();
+    let editingId = null;
+
+    window.onload = () => {
+      tokenClient = google.accounts.oauth2.initTokenClient({
+        client_id: CLIENT_ID,
+        scope: SCOPES,
+        callback: async (tokenResponse) => {
+          if (tokenResponse.error) {
+            showStatus("Google 인증에 실패했습니다: " + tokenResponse.error, "error");
+            return;
+          }
+          accessToken = tokenResponse.access_token;
+          isOfflineMode = false;
+          await loadAndUnlockVault();
+        },
+      });
+    };
+
+    function showStatus(msg, type = "info") {
+      const box = document.getElementById("statusBox");
+      box.textContent = msg;
+      box.className = "mb-4 p-3 rounded-xl text-xs " + (
+        type === "error" ? "bg-red-950/80 border border-red-800 text-red-200" :
+        type === "success" ? "bg-emerald-950/80 border border-emerald-800 text-emerald-200" :
+        "bg-blue-950/80 border border-blue-800 text-blue-200"
+      );
+      box.classList.remove("hidden");
+    }
+
+    function hideStatus() {
+      document.getElementById("statusBox").classList.add("hidden");
+    }
+
+    function startGoogleSync() {
+      const pw = document.getElementById("masterPasswordInput").value.trim();
+      if (pw.length < 4) {
+        showStatus("마스터 비밀번호를 4자 이상 입력해 주세요.", "error");
+        return;
+      }
+      currentMasterPassword = pw;
+      showStatus("Google Drive 연결 중...", "info");
+      tokenClient.requestAccessToken({ prompt: "" });
+    }
+
+    // --- Web Crypto API (PBKDF2 + AES-GCM) ---
+    async function deriveKey(password, salt) {
+      const enc = new TextEncoder();
+      const keyMaterial = await crypto.subtle.importKey("raw", enc.encode(password), "PBKDF2", false, ["deriveKey"]);
+      return crypto.subtle.deriveKey(
+        { name: "PBKDF2", salt, iterations: 600000, hash: "SHA-256" },
+        keyMaterial,
+        { name: "AES-GCM", length: 256 },
+        false,
+        ["encrypt", "decrypt"]
+      );
+    }
+
+    async function encryptData(obj, password) {
+      const enc = new TextEncoder();
+      const salt = crypto.getRandomValues(new Uint8Array(16));
+      const iv = crypto.getRandomValues(new Uint8Array(12));
+      const key = await deriveKey(password, salt);
+      const encrypted = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, enc.encode(JSON.stringify(obj)));
+
+      const combined = new Uint8Array(salt.length + iv.length + encrypted.byteLength);
+      combined.set(salt, 0);
+      combined.set(iv, salt.length);
+      combined.set(new Uint8Array(encrypted), salt.length + iv.length);
+
+      let binary = "";
+      for (let i = 0; i < combined.byteLength; i++) binary += String.fromCharCode(combined[i]);
+      return btoa(binary);
+    }
+
+    async function decryptData(base64Str, password) {
+      const binary = atob(base64Str.trim());
+      const combined = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) combined[i] = binary.charCodeAt(i);
+
+      const salt = combined.slice(0, 16);
+      const iv = combined.slice(16, 28);
+      const ciphertext = combined.slice(28);
+      const key = await deriveKey(password, salt);
+
+      const decrypted = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, ciphertext);
+      return JSON.parse(new TextDecoder().decode(decrypted));
+    }
+
+    // --- 로컬 백업 다운로드 & 파일 복원 ---
+    async function downloadLocalBackup() {
+      try {
+        const encryptedBase64 = await encryptData(vaultData, currentMasterPassword);
+        const blob = new Blob([encryptedBase64], { type: "application/octet-stream" });
+        const url = URL.createObjectURL(blob);
+
+        const dateStr = new Date().toISOString().slice(0, 10);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `vault_backup_${dateStr}.enc`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+
+        showStatus(`암호화된 백업 파일(vault_backup_${dateStr}.enc)이 다운로드되었습니다.`, "success");
+      } catch (err) {
+        console.error(err);
+        showStatus("백업 파일 생성 중 오류가 발생했습니다.", "error");
+      }
+    }
+
+    function triggerLocalOpen() {
+      const pw = document.getElementById("masterPasswordInput").value.trim();
+      if (pw.length < 4) {
+        showStatus("백업 파일을 복호화할 마스터 비밀번호를 먼저 입력해 주세요.", "error");
+        return;
+      }
+      currentMasterPassword = pw;
+      isOfflineMode = true;
+      openFilePickerSafely();
+    }
+
+    function triggerRestoreInVault() {
+      if (!confirm("선택한 백업 파일의 내용으로 현재 금고 데이터를 덮어쓸까요?")) return;
+      openFilePickerSafely();
+    }
+
+    function openFilePickerSafely() {
+      ignoreBlurLock = true;
+      const input = document.getElementById("restoreFileInput");
+      input.value = "";
+      input.click();
+      // 사용자가 파일 창을 취소하더라도 플래그가 풀리도록 안전장치 설정
+      setTimeout(() => { ignoreBlurLock = false; }, 10000);
+    }
+
+    async function handleRestoreFile(event) {
+      ignoreBlurLock = false;
+      const file = event.target.files[0];
+      if (!file) {
+        if (isOfflineMode) currentMasterPassword = null;
+        return;
+      }
+
+      try {
+        showStatus("백업 파일을 복호화하는 중...", "info");
+        const encryptedText = await file.text();
+        const restoredItems = await decryptData(encryptedText, currentMasterPassword);
+
+        if (!Array.isArray(restoredItems)) {
+          throw new Error("유효하지 않은 금고 데이터 형식입니다.");
+        }
+
+        vaultData = restoredItems;
+        revealedIds.clear();
+        editingId = null;
+
+        document.getElementById("authSection").classList.add("hidden");
+        document.getElementById("vaultSection").classList.remove("hidden");
+        document.getElementById("lockBtn").classList.remove("hidden");
+        renderItems();
+
+        if (!isOfflineMode && accessToken) {
+          await syncVaultToDrive();
+          showStatus(`로컬 파일(${file.name})에서 복원 완료 및 Google Drive에 동기화되었습니다!`, "success");
+        } else {
+          const indicator = document.getElementById("syncIndicator");
+          indicator.textContent = "● 로컬 오프라인 모드";
+          indicator.className = "text-xs text-amber-400";
+          showStatus(`오프라인 로컬 파일(${file.name})이 성공적으로 열렸습니다.`, "success");
+        }
+      } catch (err) {
+        console.error(err);
+        showStatus("복원 실패: 마스터 비밀번호가 일치하지 않거나 손상된 .enc 파일입니다.", "error");
+        if (isOfflineMode) currentMasterPassword = null;
+      }
+    }
+
+    // --- Google Drive appDataFolder API ---
+    async function findVaultFileId() {
+      const q = encodeURIComponent(`name='${VAULT_FILE_NAME}' and 'appDataFolder' in parents and trashed=false`);
+      const res = await fetch(`https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&q=${q}&fields=files(id)`, {
+        headers: { Authorization: `Bearer ${accessToken}` }
+      });
+      if (!res.ok) throw new Error("Drive 검색 오류: " + res.status);
+      const data = await res.json();
+      return data.files.length > 0 ? data.files[0].id : null;
+    }
+
+    async function loadAndUnlockVault() {
+      try {
+        showStatus("암호화된 금고 데이터를 불러오는 중...", "info");
+        const fileId = await findVaultFileId();
+
+        if (!fileId) {
+          vaultData = [];
+          await syncVaultToDrive();
+          showStatus("새 보안 금고가 생성되었습니다!", "success");
+        } else {
+          const res = await fetch(`https://www.googleapis.com/drive/v3/files/${fileId}?alt=media`, {
+            headers: { Authorization: `Bearer ${accessToken}` }
+          });
+          const encryptedStr = await res.text();
+          vaultData = await decryptData(encryptedStr, currentMasterPassword);
+          hideStatus();
+        }
+
+        revealedIds.clear();
+        editingId = null;
+        document.getElementById("authSection").classList.add("hidden");
+        document.getElementById("vaultSection").classList.remove("hidden");
+        document.getElementById("lockBtn").classList.remove("hidden");
+        renderItems();
+      } catch (err) {
+        console.error(err);
+        showStatus("복호화 실패: 마스터 비밀번호가 틀렸거나 데이터를 읽을 수 없습니다.", "error");
+        currentMasterPassword = null;
+      }
+    }
+
+    async function syncVaultToDrive() {
+      const indicator = document.getElementById("syncIndicator");
+      if (isOfflineMode || !accessToken) {
+        indicator.textContent = "● 로컬 수정됨 (백업 저장 권장)";
+        indicator.className = "text-xs text-amber-400";
+        return;
+      }
+
+      indicator.textContent = "↻ 저장 중...";
+      indicator.className = "text-xs text-amber-400";
+
+      const encryptedBase64 = await encryptData(vaultData, currentMasterPassword);
+      const existingFileId = await findVaultFileId();
+
+      const metadata = {
+        name: VAULT_FILE_NAME,
+        mimeType: "application/octet-stream",
+        ...(existingFileId ? {} : { parents: ["appDataFolder"] })
+      };
+
+      const boundary = "-------vault314159265";
+      const body =
+        `\r\n--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n` +
+        JSON.stringify(metadata) +
+        `\r\n--${boundary}\r\nContent-Type: application/octet-stream\r\n\r\n` +
+        encryptedBase64 +
+        `\r\n--${boundary}--`;
+
+      const url = existingFileId
+        ? `https://www.googleapis.com/upload/drive/v3/files/${existingFileId}?uploadType=multipart`
+        : `https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart`;
+
+      const res = await fetch(url, {
+        method: existingFileId ? "PATCH" : "POST",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          "Content-Type": `multipart/related; boundary="${boundary}"`
+        },
+        body
+      });
+
+      if (!res.ok) throw new Error("저장 실패: " + res.status);
+      indicator.textContent = "● 동기화됨";
+      indicator.className = "text-xs text-emerald-400";
+    }
+
+    // --- UI 동작 (추가 / 보기 토글 / 수정 / 삭제) ---
+    async function addItem() {
+      const category = document.getElementById("itemCategory").value;
+      const title = document.getElementById("itemTitle").value.trim();
+      const secret = document.getElementById("itemSecret").value.trim();
+
+      if (!title || !secret) {
+        showStatus("제목과 내용을 모두 입력해 주세요.", "error");
+        return;
+      }
+
+      vaultData.unshift({
+        id: Date.now(),
+        category,
+        title,
+        secret,
+        updatedAt: new Date().toLocaleDateString()
+      });
+
+      document.getElementById("itemTitle").value = "";
+      document.getElementById("itemSecret").value = "";
+      hideStatus();
+      renderItems();
+      await syncVaultToDrive();
+    }
+
+    function toggleReveal(id) {
+      if (revealedIds.has(id)) {
+        revealedIds.delete(id);
+      } else {
+        revealedIds.add(id);
+      }
+      renderItems();
+    }
+
+    function startEdit(id) {
+      editingId = id;
+      renderItems();
+    }
+
+    function cancelEdit() {
+      editingId = null;
+      renderItems();
+    }
+
+    async function saveEdit(id) {
+      const newCategory = document.getElementById(`editCat-${id}`).value;
+      const newTitle = document.getElementById(`editTitle-${id}`).value.trim();
+      const newSecret = document.getElementById(`editSecret-${id}`).value.trim();
+
+      if (!newTitle || !newSecret) {
+        showStatus("수정할 제목과 내용을 모두 입력해 주세요.", "error");
+        return;
+      }
+
+      const target = vaultData.find(item => item.id === id);
+      if (target) {
+        target.category = newCategory;
+        target.title = newTitle;
+        target.secret = newSecret;
+        target.updatedAt = new Date().toLocaleDateString();
+      }
+
+      editingId = null;
+      hideStatus();
+      renderItems();
+      await syncVaultToDrive();
+      showStatus("항목이 수정되어 암호화 저장되었습니다.", "success");
+    }
+
+    async function deleteItem(id) {
+      if (!confirm("이 항목을 삭제할까요?")) return;
+      vaultData = vaultData.filter(item => item.id !== id);
+      revealedIds.delete(id);
+      if (editingId === id) editingId = null;
+      renderItems();
+      await syncVaultToDrive();
+    }
+
+    function copySecret(text) {
+      navigator.clipboard.writeText(text);
+      showStatus("클립보드에 복사되었습니다. (30초 후 자동 삭제)", "success");
+      setTimeout(() => {
+        navigator.clipboard.writeText("");
+      }, 30000);
+    }
+
+    function renderItems() {
+      const query = document.getElementById("searchInput").value.toLowerCase();
+      const container = document.getElementById("itemsList");
+      const filtered = vaultData.filter(i =>
+        i.title.toLowerCase().includes(query) || i.category.toLowerCase().includes(query)
+      );
+
+      if (filtered.length === 0) {
+        container.innerHTML = `<p class="text-center text-xs text-slate-500 py-8">저장된 항목이 없습니다.</p>`;
+        return;
+      }
+
+      const categories = ["계좌/금융", "보안메모", "카드/신분증", "기타"];
+      const catLabels = {
+        "계좌/금융": "🏦 계좌 / 금융",
+        "보안메모": "📝 보안 메모",
+        "카드/신분증": "💳 카드 / 신분증",
+        "기타": "🔑 기타 계정"
+      };
+
+      container.innerHTML = filtered.map(item => {
+        if (editingId === item.id) {
+          const optionsHtml = categories.map(c =>
+            `<option value="${c}" ${item.category === c ? "selected" : ""}>${catLabels[c]}</option>`
+          ).join("");
+
+          return `
+            <div class="bg-slate-900 p-4 rounded-xl border border-blue-500/70 space-y-3 shadow-lg">
+              <div class="flex justify-between items-center">
+                <span class="text-xs font-semibold text-blue-400">✏️ 항목 수정 중</span>
+                <span class="text-[11px] text-slate-500">수정일: ${item.updatedAt || "-"}</span>
+              </div>
+              <div class="grid grid-cols-2 gap-2">
+                <select id="editCat-${item.id}" class="px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white">
+                  ${optionsHtml}
+                </select>
+                <input id="editTitle-${item.id}" type="text" value="${escapeHtml(item.title)}"
+                  class="px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white focus:outline-none focus:border-blue-500" />
+              </div>
+              <textarea id="editSecret-${item.id}" rows="3"
+                class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white focus:outline-none focus:border-blue-500">${escapeHtml(item.secret)}</textarea>
+              <div class="flex justify-end gap-2">
+                <button onclick="cancelEdit()" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-300">
+                  취소
+                </button>
+                <button onclick="saveEdit(${item.id})" class="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-xs font-semibold text-white">
+                  저장
+                </button>
+              </div>
+            </div>
+          `;
+        }
+
+        const isRevealed = revealedIds.has(item.id);
+        const displayContent = isRevealed
+          ? `<pre class="text-xs text-slate-200 whitespace-pre-wrap font-mono overflow-x-auto select-all">${escapeHtml(item.secret)}</pre>`
+          : `<span class="text-xs text-slate-500 tracking-widest font-mono">••••••••••••</span>`;
+
+        return `
+          <div class="bg-slate-900 p-4 rounded-xl border border-slate-800 space-y-2.5">
+            <div class="flex justify-between items-start">
+              <div>
+                <div class="flex items-center gap-2">
+                  <span class="text-[10px] px-2 py-0.5 rounded bg-slate-800 text-blue-300">${escapeHtml(item.category)}</span>
+                  <span class="text-[10px] text-slate-500">${item.updatedAt || ""}</span>
+                </div>
+                <h4 class="font-semibold text-sm text-white mt-1.5">${escapeHtml(item.title)}</h4>
+              </div>
+              <div class="flex items-center gap-2.5">
+                <button onclick="startEdit(${item.id})" class="text-xs text-slate-400 hover:text-blue-400">수정</button>
+                <button onclick="deleteItem(${item.id})" class="text-xs text-slate-500 hover:text-red-400">삭제</button>
+              </div>
+            </div>
+
+            <div class="bg-slate-950 p-2.5 rounded-lg border border-slate-800/80 flex justify-between items-center gap-2">
+              <div class="min-w-0 flex-1">${displayContent}</div>
+              <div class="flex items-center gap-1.5 shrink-0">
+                <button onclick="toggleReveal(${item.id})" title="${isRevealed ? '내용 가리기' : '내용 보기'}"
+                  class="text-xs bg-slate-800 hover:bg-slate-700 text-slate-200 px-2.5 py-1.5 rounded-md">
+                  ${isRevealed ? "🙈" : "👁️"}
+                </button>
+                <button onclick='copySecret(${JSON.stringify(item.secret)})'
+                  class="text-xs bg-slate-800 hover:bg-slate-700 text-slate-200 px-2.5 py-1.5 rounded-md">
+                  복사
+                </button>
+              </div>
+            </div>
+          </div>
+        `;
+      }).join("");
+    }
+
+    function escapeHtml(str) {
+      return String(str).replace(/[&<>"']/g, m => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
+    }
+
+    function lockVault() {
+      vaultData = [];
+      currentMasterPassword = null;
+      isOfflineMode = false;
+      revealedIds.clear();
+      editingId = null;
+      document.getElementById("masterPasswordInput").value = "";
+      document.getElementById("itemsList").innerHTML = "";
+      document.getElementById("vaultSection").classList.add("hidden");
+      document.getElementById("lockBtn").classList.add("hidden");
+      document.getElementById("authSection").classList.remove("hidden");
+      showStatus("금고가 잠겼습니다.", "info");
+    }
+
+    // 백그라운드 전환 시 자동 잠금 (파일 선택 창 열릴 때는 제외)
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden && currentMasterPassword && !ignoreBlurLock) {
+        lockVault();
+      }
+    });
+  </script>
+</body>
+</html>

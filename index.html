@@ -200,6 +200,23 @@
     </section>
   </div>
 
+  <!-- 이미지 전체 화면 확대 모달 (Lightbox) -->
+  <div id="imageLightbox" onclick="closeImageLightbox(event)"
+    class="hidden fixed inset-0 z-50 bg-black/95 flex flex-col items-center justify-center p-4">
+    <div class="w-full max-w-4xl flex items-center justify-between mb-3 px-1">
+      <span id="lightboxCaption" class="text-xs text-slate-300 truncate pr-4"></span>
+      <button type="button" onclick="closeImageLightbox()"
+        class="bg-slate-800 hover:bg-slate-700 text-white text-xs px-3.5 py-2 rounded-xl border border-slate-700 shrink-0">
+        ✕ 닫기
+      </button>
+    </div>
+    <div class="flex-1 w-full flex items-center justify-center overflow-auto">
+      <img id="lightboxImg" src="" alt="확대 이미지"
+        class="max-w-full max-h-[82vh] object-contain rounded-lg shadow-2xl" />
+    </div>
+    <p class="text-[11px] text-slate-400 mt-3">바깥 배경이나 닫기 버튼을 누르면 원래 화면으로 돌아갑니다.</p>
+  </div>
+
   <script>
     const CLIENT_ID = "92845311288-l0ums4i255odhpn07406mj4g0bp2felt.apps.googleusercontent.com";
     const SCOPES = "https://www.googleapis.com/auth/drive.appdata";
@@ -217,12 +234,36 @@
     let pendingNewImages = [];
     let pendingEditImages = [];
 
-    // 기존 1장(imageData) 및 다중(images) 형식 모두 배열로 정규화
     function getItemImages(item) {
       if (Array.isArray(item.images)) return item.images;
       if (item.imageData) return [item.imageData];
       return [];
     }
+
+    function openImageLightbox(itemId, imgIndex) {
+      const item = vaultData.find(i => i.id === itemId);
+      if (!item) return;
+      const images = getItemImages(item);
+      const src = images[imgIndex];
+      if (!src) return;
+
+      document.getElementById("lightboxImg").src = src;
+      document.getElementById("lightboxCaption").textContent =
+        `${item.title} (${imgIndex + 1} / ${images.length})`;
+      document.getElementById("imageLightbox").classList.remove("hidden");
+    }
+
+    function closeImageLightbox(event) {
+      if (event && event.target && event.target.id === "lightboxImg") return;
+      const modal = document.getElementById("imageLightbox");
+      if (modal) modal.classList.add("hidden");
+      const img = document.getElementById("lightboxImg");
+      if (img) img.src = "";
+    }
+
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") closeImageLightbox();
+    });
 
     function getRedirectUri() {
       let path = window.location.pathname;
@@ -364,7 +405,6 @@
       }
     }
 
-    // 이미지 압축 및 리사이징 (최대 가로/세로 1000px, JPEG 75% 품질)
     function compressImageToDataUrl(file, maxDim = 1000, quality = 0.75) {
       return new Promise((resolve, reject) => {
         const reader = new FileReader();
@@ -827,7 +867,7 @@
           target.title = newTitle;
           target.secret = newSecret;
           target.images = [...pendingEditImages];
-          delete target.imageData; // 구버전 단일 필드 정리
+          delete target.imageData;
           target.updatedAt = new Date().toLocaleDateString();
         }
 
@@ -956,7 +996,16 @@
               ${hasImages ? `
                 <div class="space-y-2">
                   ${itemImages.map((src, idx) => `
-                    <img src="${src}" alt="보안 이미지 ${idx + 1}" class="max-h-64 rounded-lg border border-slate-800 object-contain" />
+                    <div class="relative group">
+                      <img src="${src}" alt="보안 이미지 ${idx + 1}"
+                        onclick="openImageLightbox(${item.id}, ${idx})"
+                        title="클릭하여 전체 화면으로 크게 보기"
+                        class="max-h-64 rounded-lg border border-slate-800 object-contain cursor-zoom-in hover:border-blue-500/70 transition" />
+                      <span onclick="openImageLightbox(${item.id}, ${idx})"
+                        class="inline-block mt-1 text-[11px] text-blue-400 hover:text-blue-300 cursor-pointer">
+                        🔍 이미지 터치/클릭 시 전체 화면 확대
+                      </span>
+                    </div>
                   `).join("")}
                 </div>
               ` : ""}
@@ -1016,6 +1065,7 @@
       pendingEditImages = [];
       sessionStorage.removeItem(TEMP_PW_KEY);
 
+      closeImageLightbox();
       document.getElementById("changePwPanel").classList.add("hidden");
       resetChangePwFields();
       clearNewImages();

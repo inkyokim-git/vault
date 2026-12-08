@@ -8,7 +8,6 @@
   <meta name="apple-mobile-web-app-title" content="My Vault" />
   <title>My Secure Vault</title>
   <script src="https://cdn.tailwindcss.com"></script>
-  <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body class="bg-slate-950 text-slate-100 min-h-screen font-sans select-none">
 
@@ -25,7 +24,7 @@
     </header>
 
     <!-- 상태 알림 배너 -->
-    <div id="statusBox" class="hidden mb-4 p-3 rounded-xl text-xs"></div>
+    <div id="statusBox" class="hidden mb-4 p-3 rounded-xl text-xs break-words"></div>
 
     <!-- 숨겨진 파일 입력창 (로컬 복원용) -->
     <input id="restoreFileInput" type="file" accept=".enc,.txt" class="hidden" onchange="handleRestoreFile(event)" />
@@ -40,12 +39,19 @@
 
         <div>
           <label class="block text-xs text-slate-400 mb-1.5">마스터 비밀번호</label>
-          <input id="masterPasswordInput" type="password" placeholder="마스터 비밀번호 입력 (최초 사용 시 새 비밀번호 지정)"
-            onkeydown="if(event.key==='Enter') startGoogleSync()"
-            class="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-700 text-white focus:outline-none focus:border-blue-500 text-sm" />
+          <div class="relative flex items-center">
+            <input id="masterPasswordInput" type="password" autocapitalize="off" autocorrect="off" spellcheck="false"
+              placeholder="마스터 비밀번호 입력"
+              onkeydown="if(event.key==='Enter') startGoogleRedirectLogin()"
+              class="w-full pl-4 pr-12 py-3 rounded-xl bg-slate-950 border border-slate-700 text-white focus:outline-none focus:border-blue-500 text-sm" />
+            <button type="button" onclick="toggleMasterPwVisibility()"
+              class="absolute right-3 text-slate-400 hover:text-white text-sm px-1.5 py-1">
+              <span id="masterPwEye">👁️</span>
+            </button>
+          </div>
         </div>
 
-        <button id="googleSignInBtn" onclick="startGoogleSync()"
+        <button id="googleSignInBtn" onclick="startGoogleRedirectLogin()"
           class="w-full py-3.5 px-4 bg-blue-600 hover:bg-blue-500 active:bg-blue-700 text-white font-semibold rounded-xl shadow-lg transition flex items-center justify-center gap-2">
           <span>Google 계정 연결 및 금고 열기</span>
         </button>
@@ -61,7 +67,6 @@
 
     <!-- 2. 금고 메인 화면 -->
     <section id="vaultSection" class="hidden space-y-5">
-      <!-- 로컬 백업 / 복원 툴바 -->
       <div class="bg-slate-900/70 p-3 rounded-xl border border-slate-800 flex items-center justify-between gap-2">
         <span id="syncIndicator" class="text-xs text-emerald-400 truncate">● 동기화됨</span>
         <div class="flex items-center gap-1.5 shrink-0">
@@ -113,37 +118,98 @@
     const CLIENT_ID = "92845311288-l0ums4i255odhpn07406mj4g0bp2felt.apps.googleusercontent.com";
     const SCOPES = "https://www.googleapis.com/auth/drive.appdata";
     const VAULT_FILE_NAME = "vault.enc";
+    const TEMP_PW_KEY = "temp_vault_master_pw";
 
-    let tokenClient = null;
     let accessToken = null;
     let currentMasterPassword = null;
     let vaultData = [];
     let isOfflineMode = false;
-    let ignoreBlurLock = false; // 파일 탐색기 열 때 자동 잠금 방지 플래그
+    let ignoreBlurLock = false;
 
     const revealedIds = new Set();
     let editingId = null;
 
-    window.onload = () => {
-      tokenClient = google.accounts.oauth2.initTokenClient({
-        client_id: CLIENT_ID,
-        scope: SCOPES,
-        callback: async (tokenResponse) => {
-          if (tokenResponse.error) {
-            showStatus("Google 인증에 실패했습니다: " + tokenResponse.error, "error");
-            return;
-          }
-          accessToken = tokenResponse.access_token;
+    // 현재 페이지의 정확한 Redirect URI 계산 (index.html이 붙어있으면 폴더 경로로 정규화)
+    function getRedirectUri() {
+      let path = window.location.pathname;
+      if (path.endsWith("index.html")) {
+        path = path.slice(0, -"index.html".length);
+      }
+      if (!path.endsWith("/")) {
+        path += "/";
+      }
+      return window.location.origin + path;
+    }
+
+    // 페이지 로드 시 Google OAuth 리디렉션 복귀 토큰 확인
+    window.onload = async () => {
+      const hash = window.location.hash;
+      if (hash && hash.includes("access_token=")) {
+        const params = new URLSearchParams(hash.substring(1));
+        const token = params.get("access_token");
+        const error = params.get("error");
+
+        // 주소창에서 토큰 해시 즉시 제거 (보안)
+        history.replaceState(null, "", window.location.pathname + window.location.search);
+
+        const savedPw = sessionStorage.getItem(TEMP_PW_KEY);
+        sessionStorage.removeItem(TEMP_PW_KEY); // 사용 즉시 세션 스토리지에서 파기
+
+        if (error) {
+          showStatus("Google 인증 실패: " + error, "error");
+          return;
+        }
+
+        if (token && savedPw) {
+          accessToken = token;
+          currentMasterPassword = savedPw;
           isOfflineMode = false;
           await loadAndUnlockVault();
-        },
-      });
+        } else if (token && !savedPw) {
+          showStatus("세션이 만료되었습니다. 마스터 비밀번호를 다시 입력해 주세요.", "error");
+        }
+      }
     };
+
+    // 팝업 없는 현재 창 Google OAuth 리디렉션 시작
+    function startGoogleRedirectLogin() {
+      const pw = document.getElementById("masterPasswordInput").value.trim();
+      if (pw.length < 4) {
+        showStatus("마스터 비밀번호를 4자 이상 입력해 주세요.", "error");
+        return;
+      }
+
+      // 리디렉션 왕복 동안만 임시 저장
+      sessionStorage.setItem(TEMP_PW_KEY, pw);
+      showStatus("Google 로그인 페이지로 이동합니다...", "info");
+
+      const redirectUri = getRedirectUri();
+      const authUrl = new URL("https://accounts.google.com/o/oauth2/v2/auth");
+      authUrl.searchParams.set("client_id", CLIENT_ID);
+      authUrl.searchParams.set("redirect_uri", redirectUri);
+      authUrl.searchParams.set("response_type", "token");
+      authUrl.searchParams.set("scope", SCOPES);
+      authUrl.searchParams.set("include_granted_scopes", "true");
+
+      window.location.href = authUrl.toString();
+    }
+
+    function toggleMasterPwVisibility() {
+      const input = document.getElementById("masterPasswordInput");
+      const eye = document.getElementById("masterPwEye");
+      if (input.type === "password") {
+        input.type = "text";
+        eye.textContent = "🙈";
+      } else {
+        input.type = "password";
+        eye.textContent = "👁️";
+      }
+    }
 
     function showStatus(msg, type = "info") {
       const box = document.getElementById("statusBox");
       box.textContent = msg;
-      box.className = "mb-4 p-3 rounded-xl text-xs " + (
+      box.className = "mb-4 p-3 rounded-xl text-xs break-words " + (
         type === "error" ? "bg-red-950/80 border border-red-800 text-red-200" :
         type === "success" ? "bg-emerald-950/80 border border-emerald-800 text-emerald-200" :
         "bg-blue-950/80 border border-blue-800 text-blue-200"
@@ -155,18 +221,6 @@
       document.getElementById("statusBox").classList.add("hidden");
     }
 
-    function startGoogleSync() {
-      const pw = document.getElementById("masterPasswordInput").value.trim();
-      if (pw.length < 4) {
-        showStatus("마스터 비밀번호를 4자 이상 입력해 주세요.", "error");
-        return;
-      }
-      currentMasterPassword = pw;
-      showStatus("Google Drive 연결 중...", "info");
-      tokenClient.requestAccessToken({ prompt: "" });
-    }
-
-    // --- Web Crypto API (PBKDF2 + AES-GCM) ---
     async function deriveKey(password, salt) {
       const enc = new TextEncoder();
       const keyMaterial = await crypto.subtle.importKey("raw", enc.encode(password), "PBKDF2", false, ["deriveKey"]);
@@ -197,7 +251,16 @@
     }
 
     async function decryptData(base64Str, password) {
-      const binary = atob(base64Str.trim());
+      const cleaned = base64Str.trim();
+      if (!cleaned) throw new Error("EMPTY_FILE: 저장된 파일 내용이 비어 있습니다.");
+
+      let binary;
+      try {
+        binary = atob(cleaned);
+      } catch (e) {
+        throw new Error("INVALID_BASE64: 암호화 데이터 형식이 손상되었습니다.");
+      }
+
       const combined = new Uint8Array(binary.length);
       for (let i = 0; i < binary.length; i++) combined[i] = binary.charCodeAt(i);
 
@@ -206,11 +269,14 @@
       const ciphertext = combined.slice(28);
       const key = await deriveKey(password, salt);
 
-      const decrypted = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, ciphertext);
-      return JSON.parse(new TextDecoder().decode(decrypted));
+      try {
+        const decrypted = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, ciphertext);
+        return JSON.parse(new TextDecoder().decode(decrypted));
+      } catch (e) {
+        throw new Error("WRONG_PASSWORD: 마스터 비밀번호가 일치하지 않습니다.");
+      }
     }
 
-    // --- 로컬 백업 다운로드 & 파일 복원 ---
     async function downloadLocalBackup() {
       try {
         const encryptedBase64 = await encryptData(vaultData, currentMasterPassword);
@@ -229,7 +295,7 @@
         showStatus(`암호화된 백업 파일(vault_backup_${dateStr}.enc)이 다운로드되었습니다.`, "success");
       } catch (err) {
         console.error(err);
-        showStatus("백업 파일 생성 중 오류가 발생했습니다.", "error");
+        showStatus("백업 파일 생성 중 오류: " + err.message, "error");
       }
     }
 
@@ -254,7 +320,6 @@
       const input = document.getElementById("restoreFileInput");
       input.value = "";
       input.click();
-      // 사용자가 파일 창을 취소하더라도 플래그가 풀리도록 안전장치 설정
       setTimeout(() => { ignoreBlurLock = false; }, 10000);
     }
 
@@ -295,18 +360,20 @@
         }
       } catch (err) {
         console.error(err);
-        showStatus("복원 실패: 마스터 비밀번호가 일치하지 않거나 손상된 .enc 파일입니다.", "error");
+        showStatus("복원 오류: " + err.message, "error");
         if (isOfflineMode) currentMasterPassword = null;
       }
     }
 
-    // --- Google Drive appDataFolder API ---
     async function findVaultFileId() {
       const q = encodeURIComponent(`name='${VAULT_FILE_NAME}' and 'appDataFolder' in parents and trashed=false`);
       const res = await fetch(`https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&q=${q}&fields=files(id)`, {
         headers: { Authorization: `Bearer ${accessToken}` }
       });
-      if (!res.ok) throw new Error("Drive 검색 오류: " + res.status);
+      if (!res.ok) {
+        const errBody = await res.text();
+        throw new Error(`Drive API 검색 오류 (${res.status}): ${errBody}`);
+      }
       const data = await res.json();
       return data.files.length > 0 ? data.files[0].id : null;
     }
@@ -324,6 +391,9 @@
           const res = await fetch(`https://www.googleapis.com/drive/v3/files/${fileId}?alt=media`, {
             headers: { Authorization: `Bearer ${accessToken}` }
           });
+          if (!res.ok) {
+            throw new Error(`Drive 파일 다운로드 오류 (${res.status})`);
+          }
           const encryptedStr = await res.text();
           vaultData = await decryptData(encryptedStr, currentMasterPassword);
           hideStatus();
@@ -337,7 +407,7 @@
         renderItems();
       } catch (err) {
         console.error(err);
-        showStatus("복호화 실패: 마스터 비밀번호가 틀렸거나 데이터를 읽을 수 없습니다.", "error");
+        showStatus("오류 상세: " + err.message, "error");
         currentMasterPassword = null;
       }
     }
@@ -383,12 +453,17 @@
         body
       });
 
-      if (!res.ok) throw new Error("저장 실패: " + res.status);
+      if (res.status === 401) {
+        showStatus("인증 토큰이 만료되었습니다. [잠그기] 후 다시 열어 주세요.", "error");
+        indicator.textContent = "⚠️ 토큰 만료 (백업 저장 권장)";
+        return;
+      }
+
+      if (!res.ok) throw new Error("Drive 저장 실패 (" + res.status + ")");
       indicator.textContent = "● 동기화됨";
       indicator.className = "text-xs text-emerald-400";
     }
 
-    // --- UI 동작 (추가 / 보기 토글 / 수정 / 삭제) ---
     async function addItem() {
       const category = document.getElementById("itemCategory").value;
       const title = document.getElementById("itemTitle").value.trim();
@@ -415,11 +490,8 @@
     }
 
     function toggleReveal(id) {
-      if (revealedIds.has(id)) {
-        revealedIds.delete(id);
-      } else {
-        revealedIds.add(id);
-      }
+      if (revealedIds.has(id)) revealedIds.delete(id);
+      else revealedIds.add(id);
       renderItems();
     }
 
@@ -470,9 +542,7 @@
     function copySecret(text) {
       navigator.clipboard.writeText(text);
       showStatus("클립보드에 복사되었습니다. (30초 후 자동 삭제)", "success");
-      setTimeout(() => {
-        navigator.clipboard.writeText("");
-      }, 30000);
+      setTimeout(() => { navigator.clipboard.writeText(""); }, 30000);
     }
 
     function renderItems() {
@@ -574,10 +644,16 @@
     function lockVault() {
       vaultData = [];
       currentMasterPassword = null;
+      accessToken = null;
       isOfflineMode = false;
       revealedIds.clear();
       editingId = null;
-      document.getElementById("masterPasswordInput").value = "";
+      sessionStorage.removeItem(TEMP_PW_KEY);
+
+      const pwInput = document.getElementById("masterPasswordInput");
+      pwInput.value = "";
+      pwInput.type = "password";
+      document.getElementById("masterPwEye").textContent = "👁️";
       document.getElementById("itemsList").innerHTML = "";
       document.getElementById("vaultSection").classList.add("hidden");
       document.getElementById("lockBtn").classList.add("hidden");
@@ -585,7 +661,6 @@
       showStatus("금고가 잠겼습니다.", "info");
     }
 
-    // 백그라운드 전환 시 자동 잠금 (파일 선택 창 열릴 때는 제외)
     document.addEventListener("visibilitychange", () => {
       if (document.hidden && currentMasterPassword && !ignoreBlurLock) {
         lockVault();

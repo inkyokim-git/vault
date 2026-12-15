@@ -191,9 +191,14 @@
         </button>
       </div>
 
-      <!-- 검색창 -->
-      <input id="searchInput" type="text" oninput="renderItems()" placeholder="🔍 저장된 항목 검색..."
-        class="w-full px-4 py-2.5 rounded-xl bg-slate-900 border border-slate-800 text-sm text-white focus:outline-none focus:border-blue-500" />
+      <!-- 검색 및 카테고리 필터 영역 -->
+      <div class="space-y-2.5">
+        <input id="searchInput" type="text" oninput="renderItems()" placeholder="🔍 저장된 항목 검색..."
+          class="w-full px-4 py-2.5 rounded-xl bg-slate-900 border border-slate-800 text-sm text-white focus:outline-none focus:border-blue-500" />
+
+        <!-- 카테고리 필터 버튼 -->
+        <div id="categoryFilterBar" class="flex flex-wrap gap-1.5"></div>
+      </div>
 
       <!-- 항목 리스트 -->
       <div id="itemsList" class="space-y-3"></div>
@@ -238,6 +243,7 @@
 
     const revealedIds = new Set();
     let editingId = null;
+    let selectedCategoryFilter = "ALL";
     let pendingNewImages = [];
     let pendingEditImages = [];
 
@@ -705,6 +711,7 @@
         vaultData = restoredItems;
         revealedIds.clear();
         editingId = null;
+        selectedCategoryFilter = "ALL";
 
         document.getElementById("authSection").classList.add("hidden");
         document.getElementById("vaultSection").classList.remove("hidden");
@@ -777,6 +784,7 @@
 
         revealedIds.clear();
         editingId = null;
+        selectedCategoryFilter = "ALL";
         document.getElementById("authSection").classList.add("hidden");
         document.getElementById("vaultSection").classList.remove("hidden");
         document.getElementById("lockBtn").classList.remove("hidden");
@@ -863,6 +871,10 @@
           images: [...pendingNewImages],
           updatedAt: new Date().toLocaleDateString()
         });
+
+        if (selectedCategoryFilter !== "ALL" && selectedCategoryFilter !== category) {
+          selectedCategoryFilter = "ALL";
+        }
 
         document.getElementById("itemTitle").value = "";
         document.getElementById("itemSecret").value = "";
@@ -954,15 +966,59 @@
       setTimeout(() => { navigator.clipboard.writeText(""); }, 30000);
     }
 
+    function setCategoryFilter(category) {
+      selectedCategoryFilter = category;
+      renderItems();
+    }
+
+    function renderCategoryFilterBar() {
+      const bar = document.getElementById("categoryFilterBar");
+      if (!bar) return;
+
+      const filterOptions = [
+        { value: "ALL", label: "전체" },
+        { value: "계좌/금융", label: "🏦 계좌 / 금융" },
+        { value: "보안메모", label: "📝 보안 메모" },
+        { value: "카드/신분증", label: "💳 카드 / 신분증" },
+        { value: "기타", label: "🔑 기타 계정" }
+      ];
+
+      bar.innerHTML = filterOptions.map(opt => {
+        const count = opt.value === "ALL"
+          ? vaultData.length
+          : vaultData.filter(i => i.category === opt.value).length;
+        const isActive = selectedCategoryFilter === opt.value;
+
+        const btnClass = isActive
+          ? "bg-blue-600 text-white border-blue-500 font-semibold shadow-sm"
+          : "bg-slate-900 hover:bg-slate-800 text-slate-300 border-slate-800";
+
+        return `
+          <button type="button" onclick="setCategoryFilter('${opt.value}')"
+            class="text-[11px] px-2.5 py-1.5 rounded-lg border transition flex items-center gap-1 ${btnClass}">
+            <span>${opt.label}</span>
+            <span class="text-[10px] ${isActive ? 'text-blue-100' : 'text-slate-500'}">(${count})</span>
+          </button>
+        `;
+      }).join("");
+    }
+
     function renderItems() {
+      renderCategoryFilterBar();
+
       const query = document.getElementById("searchInput").value.toLowerCase();
       const container = document.getElementById("itemsList");
-      const filtered = vaultData.filter(i =>
-        i.title.toLowerCase().includes(query) || i.category.toLowerCase().includes(query)
-      );
+      const filtered = vaultData.filter(i => {
+        const matchesCategory = selectedCategoryFilter === "ALL" || i.category === selectedCategoryFilter;
+        const matchesQuery = i.title.toLowerCase().includes(query) || i.category.toLowerCase().includes(query);
+        return matchesCategory && matchesQuery;
+      });
 
       if (filtered.length === 0) {
-        container.innerHTML = `<p class="text-center text-xs text-slate-500 py-8">저장된 항목이 없습니다.</p>`;
+        const emptyMsg = selectedCategoryFilter === "ALL" && !query
+          ? "저장된 항목이 없습니다."
+          : "선택한 조건에 일치하는 항목이 없습니다.";
+        container.innerHTML = `<p class="text-center text-xs text-slate-500 py-8">${emptyMsg}</p>`;
         return;
       }
 
@@ -1116,6 +1172,7 @@
       isOfflineMode = false;
       revealedIds.clear();
       editingId = null;
+      selectedCategoryFilter = "ALL";
       pendingNewImages = [];
       pendingEditImages = [];
       sessionStorage.removeItem(TEMP_PW_KEY);
@@ -1129,6 +1186,8 @@
       pwInput.value = "";
       pwInput.type = "password";
       document.getElementById("masterPwEye").textContent = "👁️";
+      document.getElementById("searchInput").value = "";
+      document.getElementById("categoryFilterBar").innerHTML = "";
       document.getElementById("itemsList").innerHTML = "";
       document.getElementById("vaultSection").classList.add("hidden");
       document.getElementById("lockBtn").classList.add("hidden");
